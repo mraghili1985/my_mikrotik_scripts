@@ -43,6 +43,32 @@
    /import file-name=ikev2-install.rsc verbose=no
    ```
 
+## روش ۳: مستقیم از گیت‌هاب با fetch
+
+بدون ویرایش فایل؛ تنظیمات با متغیر global داده می‌شوند. در ترمینال روتر:
+
+```
+:global ikev2Domain "vpn1.example.com"
+/tool fetch url="https://raw.githubusercontent.com/mraghili1985/my_mikrotik_scripts/main/ikev2-install.rsc" dst-path=ikev2-install.rsc
+/import file-name=ikev2-install.rsc verbose=no
+/file remove ikev2-install.rsc
+```
+
+متغیرهای اختیاری (قبل از import):
+
+| متغیر | مثال |
+|---|---|
+| `ikev2PoolNet` و `ikev2PoolRange` | `"10.67.0.0/22"` و `"10.67.0.10-10.67.3.250"` |
+| `ikev2Dns` | `"8.8.8.8,1.1.1.1"` |
+| `ikev2RadiusAddr` و `ikev2RadiusSecret` | `"1.2.3.4"` و `"secret"` |
+| `ikev2Force` | `true` (فقط اگر روتر identity دیگری در IPsec دارد) |
+
+بعد از نصب موفق این متغیرها (و secret) از روی روتر پاک می‌شوند.
+
+نکته‌ها:
+- روتر باید به `raw.githubusercontent.com` دسترسی داشته باشد؛ از بعضی شبکه‌های ایران فیلتر است. در آن صورت از روش ۱ استفاده کنید.
+- `main` همیشه آخرین نسخه است. برای نسخه‌ی ثابت، به جای `main` شناسه‌ی commit را بگذارید.
+
 ## اسکریپت دقیقاً چه کار می‌کند
 
 | مرحله | توضیح |

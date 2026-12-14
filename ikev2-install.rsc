@@ -3,6 +3,7 @@
 #
 #  Usage (on the router):   /import file-name=ikev2-install.rsc verbose=no
 #  Or from Windows:         .\deploy.ps1 -Router <ip> -Domain <fqdn>
+#  Or straight from GitHub: see README (":global ikev2Domain", fetch, import)
 #
 #  Safe to re-run: it first removes the objects it created before
 #  (names ikev2-*, firewall comments starting with "ikev2").
@@ -38,6 +39,29 @@
 # Run even if other IPsec identities exist on this router.
 :local force false
 # ---------------------------------------------------------------------
+
+# Overrides from global variables, so the file can be fetched and run
+# without editing it. Example:
+#   :global ikev2Domain "vpn1.example.com"
+#   :global ikev2PoolNet "10.67.0.0/22"; :global ikev2PoolRange "10.67.0.10-10.67.3.250"
+#   :global ikev2Dns "8.8.8.8,1.1.1.1"
+#   :global ikev2RadiusAddr "1.2.3.4"; :global ikev2RadiusSecret "secret"
+#   :global ikev2Force true
+:global ikev2Domain
+:global ikev2PoolNet
+:global ikev2PoolRange
+:global ikev2Dns
+:global ikev2RadiusAddr
+:global ikev2RadiusSecret
+:global ikev2Force
+:if ([:len $ikev2Domain] > 0) do={ :set domain $ikev2Domain }
+:if ([:len $ikev2PoolNet] > 0) do={ :set poolNet [[:parse (":return " . $ikev2PoolNet)]] }
+:if ([:len $ikev2PoolRange] > 0) do={ :set poolRange $ikev2PoolRange }
+:if ([:len $ikev2Dns] > 0) do={ :set dnsServers $ikev2Dns }
+:if ([:len $ikev2RadiusAddr] > 0) do={ :set radiusAddr $ikev2RadiusAddr }
+:if ([:len $ikev2RadiusSecret] > 0) do={ :set radiusSecret $ikev2RadiusSecret }
+:if ($ikev2Force = true || $ikev2Force = "yes") do={ :set force true }
+:if ([:typeof $poolNet] != "ip-prefix") do={ :error ("poolNet is not a network like 10.67.0.0/22: " . [:tostr $poolNet]) }
 
 :local say do={ :put ("[ikev2] " . $1); :log info ("ikev2-install: " . $1) }
 
@@ -255,4 +279,6 @@ $say "configuring RADIUS"
 :put "  Next: add this router (NAS) in the panel, then test a client."
 :put "========================================================"
 :log info "ikev2-install: done"
+# Forget the override variables (the RADIUS secret among them).
+/system script environment remove [find name~"^ikev2(Domain|PoolNet|PoolRange|Dns|RadiusAddr|RadiusSecret|Force)\$"]
 }
