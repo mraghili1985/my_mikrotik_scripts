@@ -30,6 +30,7 @@ param(
     [string] $Dns,
     [string] $RadiusAddr,
     [string] $RadiusSecret,
+    [string] $Interim,
     [switch] $Force,
     [switch] $Uninstall
 )
@@ -76,6 +77,8 @@ if ($Uninstall) {
     if ($Dns)        { $text = Set-RosSetting $text 'dnsServers' (ConvertTo-RosString $Dns) }
     if ($RadiusAddr) { $text = Set-RosSetting $text 'radiusAddr' (ConvertTo-RosString $RadiusAddr)
                        $text = Set-RosSetting $text 'radiusSecret' (ConvertTo-RosString $RadiusSecret) }
+    if ($Interim)    { if ($Interim -notmatch '^\d+[smh]?$') { throw "Bad -Interim: $Interim (e.g. 20s, 1m)" }
+                       $text = Set-RosSetting $text 'radiusInterim' (ConvertTo-RosString $Interim) }
     if ($Force)      { $text = Set-RosSetting $text 'force' 'true' }
 }
 

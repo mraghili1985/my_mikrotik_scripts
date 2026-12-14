@@ -83,6 +83,7 @@
 | IPsec | pool، mode-config، proposal، policy group و template، profile، peer، identity (مثل داکیومنت) |
 | فایروال | باز کردن UDP 500/4500 و ESP، اجازه‌ی forward ترافیک IPsec، NAT، MSS؛ و انتقال خودکار همه‌ی این رول‌ها **بالای** رول‌های drop و fasttrack |
 | RADIUS | اضافه کردن سرور (اگر داده شده) و اضافه کردن `ipsec` به service همه‌ی رکوردهای `/radius` |
+| Accounting | `/ip ipsec settings` با `accounting=yes`، `interim-update=20s` (قابل تغییر با `-Interim` یا `ikev2Interim`)، `xauth-use-radius=yes`؛ و `/radius incoming accept=yes` تا پنل بتواند کاربر را قطع کند |
 
 مقادیر ثابت (برای همه‌ی روترها یکسان):
 

@@ -26,6 +26,8 @@
 # services of the /radius entries that already exist.
 :local radiusAddr ""
 :local radiusSecret ""
+# RADIUS accounting interim update for IPsec users (old doc: 00:00:20).
+:local radiusInterim "20s"
 # Clock and NTP (Iran).
 :local setClock true
 :local timeZone "Asia/Tehran"
@@ -47,6 +49,7 @@
 #   :global ikev2Dns "8.8.8.8,1.1.1.1"
 #   :global ikev2RadiusAddr "1.2.3.4"; :global ikev2RadiusSecret "secret"
 #   :global ikev2Force true
+#   :global ikev2Interim "20s"
 :global ikev2Domain
 :global ikev2PoolNet
 :global ikev2PoolRange
@@ -54,6 +57,8 @@
 :global ikev2RadiusAddr
 :global ikev2RadiusSecret
 :global ikev2Force
+:global ikev2Interim
+:if ([:len $ikev2Interim] > 0) do={ :set radiusInterim $ikev2Interim }
 :if ([:len $ikev2Domain] > 0) do={ :set domain $ikev2Domain }
 :if ([:len $ikev2PoolNet] > 0) do={ :set poolNet [[:parse (":return " . $ikev2PoolNet)]] }
 :if ([:len $ikev2PoolRange] > 0) do={ :set poolRange $ikev2PoolRange }
@@ -252,7 +257,10 @@ $say "adding firewall rules"
 :if (!$keepPort80) do={ /ip firewall filter remove [find comment="ikev2-acme"] }
 
 # ===== 7. RADIUS =====
-$say "configuring RADIUS"
+$say ("configuring RADIUS (accounting, interim " . $radiusInterim . ", incoming)")
+/ip ipsec settings set accounting=yes interim-update=$radiusInterim xauth-use-radius=yes
+# Let the panel disconnect users (CoA / Disconnect-Request, UDP 3799)
+/radius incoming set accept=yes
 :if ([:len $radiusAddr] > 0) do={
   :if ([:len [/radius find address=$radiusAddr]] = 0) do={
     /radius add address=$radiusAddr secret=$radiusSecret service=ipsec comment="ikev2"
@@ -280,5 +288,5 @@ $say "configuring RADIUS"
 :put "========================================================"
 :log info "ikev2-install: done"
 # Forget the override variables (the RADIUS secret among them).
-/system script environment remove [find name~"^ikev2(Domain|PoolNet|PoolRange|Dns|RadiusAddr|RadiusSecret|Force)\$"]
+/system script environment remove [find name~"^ikev2(Domain|PoolNet|PoolRange|Dns|RadiusAddr|RadiusSecret|Force|Interim)\$"]
 }
