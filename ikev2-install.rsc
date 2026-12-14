@@ -16,8 +16,13 @@
 # must reach the router from the internet (Let's Encrypt check).
 :local domain "vpn.example.com"
 # Client address network and pool range (must be inside poolNet).
-:local poolNet 10.66.0.0/22
-:local poolRange "10.66.0.10-10.66.3.250"
+# "auto": keep the network of an earlier install, or else take the first
+# free /22 from 10.66.0.0/22 .. 10.99.0.0/22 (not used by an address,
+# route, NAT rule or IP pool). Or set both, e.g.
+#   :local poolNet 10.66.0.0/22
+#   :local poolRange "10.66.0.10-10.66.3.250"
+:local poolNet "auto"
+:local poolRange ""
 # DNS pushed to clients.
 :local dnsServers "8.8.8.8,1.1.1.1"
 # TCP MSS for traffic inside the tunnel.
@@ -60,13 +65,12 @@
 :global ikev2Interim
 :if ([:len $ikev2Interim] > 0) do={ :set radiusInterim $ikev2Interim }
 :if ([:len $ikev2Domain] > 0) do={ :set domain $ikev2Domain }
-:if ([:len $ikev2PoolNet] > 0) do={ :set poolNet [[:parse (":return " . $ikev2PoolNet)]] }
+:if ([:len $ikev2PoolNet] > 0) do={ :set poolNet $ikev2PoolNet }
 :if ([:len $ikev2PoolRange] > 0) do={ :set poolRange $ikev2PoolRange }
 :if ([:len $ikev2Dns] > 0) do={ :set dnsServers $ikev2Dns }
 :if ([:len $ikev2RadiusAddr] > 0) do={ :set radiusAddr $ikev2RadiusAddr }
 :if ([:len $ikev2RadiusSecret] > 0) do={ :set radiusSecret $ikev2RadiusSecret }
 :if ($ikev2Force = true || $ikev2Force = "yes") do={ :set force true }
-:if ([:typeof $poolNet] != "ip-prefix") do={ :error ("poolNet is not a network like 10.67.0.0/22: " . [:tostr $poolNet]) }
 
 :local say do={ :put ("[ikev2] " . $1); :log info ("ikev2-install: " . $1) }
 
@@ -84,24 +88,93 @@ $say "checking prerequisites"
 :local onRouter false
 :foreach a in=[/ip address find] do={
   :local ad [/ip address get $a address]
-  :local ip [:pick $ad 0 [:find $ad "/"]]
-  :if ($ip = [:tostr $resolved]) do={ :set onRouter true }
-  :if ([:toip $ip] in $poolNet) do={ :error ("Pool " . [:tostr $poolNet] . " overlaps router address " . $ad . ". Change poolNet and poolRange.") }
+  :if ([:pick $ad 0 [:find $ad "/"]] = [:tostr $resolved]) do={ :set onRouter true }
 }
-:foreach r in=[/ip route find where dynamic=no] do={
-  :local dst [/ip route get $r dst-address]
-  :if ([:typeof $dst] = "ip-prefix" && $dst != 0.0.0.0/0) do={
-    :local dstIp [:toip [:pick [:tostr $dst] 0 [:find [:tostr $dst] "/"]]]
-    :if ($dstIp in $poolNet) do={ :error ("Pool " . [:tostr $poolNet] . " overlaps route " . [:tostr $dst] . ". Change poolNet and poolRange.") }
+
+# Returns what already uses network $net (empty when it is free).
+# Our own pool and our own NAT rule do not count.
+:local conflict do={
+  :local netIp [:toip [:pick [:tostr $net] 0 [:find [:tostr $net] "/"]]]
+  :foreach a in=[/ip address find] do={
+    :local ad [/ip address get $a address]
+    :local ap [[:parse (":return " . [/ip address get $a network] . [:pick $ad [:find $ad "/"] [:len $ad]])]]
+    :if (([:toip [:pick $ad 0 [:find $ad "/"]]] in $net) || ($netIp in $ap)) do={ :return ("router address " . $ad) }
   }
-}
-:foreach n in=[/ip firewall nat find where chain=srcnat src-address!="" comment!~"^ikev2"] do={
-  :local s [/ip firewall nat get $n src-address]
-  :if ([:pick $s 0 1] != "!" && [:typeof [:find $s "/"]] = "num") do={
-    :local sIp [:toip [:pick $s 0 [:find $s "/"]]]
-    :if ($sIp in $poolNet) do={ $say ("WARNING: NAT rule for " . $s . " overlaps the pool, check it is not used by something else") }
+  :foreach r in=[/ip route find where dynamic=no] do={
+    :local dst [/ip route get $r dst-address]
+    :if ([:typeof $dst] = "ip-prefix" && $dst != 0.0.0.0/0) do={
+      :local d [:toip [:pick [:tostr $dst] 0 [:find [:tostr $dst] "/"]]]
+      :if (($d in $net) || ($netIp in $dst)) do={ :return ("route " . [:tostr $dst]) }
+    }
   }
+  :foreach n in=[/ip firewall nat find] do={
+    :local s [:tostr [/ip firewall nat get $n src-address]]
+    :local cm [:tostr [/ip firewall nat get $n comment]]
+    :if ([:pick $cm 0 5] != "ikev2" && [:len $s] > 0 && [:pick $s 0 1] != "!" && [:typeof [:find $s "/"]] = "num") do={
+      :local sp [[:parse (":return " . $s)]]
+      :if (([:toip [:pick $s 0 [:find $s "/"]]] in $net) || ($netIp in $sp)) do={ :return ("NAT rule for " . $s) }
+    }
+  }
+  :foreach p in=[/ip pool find where name!="ikev2-pool"] do={
+    :foreach rg in=[/ip pool get $p ranges] do={
+      :local hit false
+      :if ([:typeof [:find $rg "/"]] = "num") do={
+        :local rp [[:parse (":return " . $rg)]]
+        :if (([:toip [:pick $rg 0 [:find $rg "/"]]] in $net) || ($netIp in $rp)) do={ :set hit true }
+      } else={
+        :local a $rg
+        :local b $rg
+        :local dash [:find $rg "-"]
+        :if ([:typeof $dash] = "num") do={ :set a [:pick $rg 0 $dash]; :set b [:pick $rg ($dash + 1) [:len $rg]] }
+        :if (([:toip $a] in $net) || ([:toip $b] in $net) || ($netIp >= [:toip $a] && $netIp <= [:toip $b])) do={ :set hit true }
+      }
+      :if ($hit) do={ :return ("IP pool " . [/ip pool get $p name] . " (" . $rg . ")") }
+    }
+  }
+  :return ""
 }
+
+:if ([:tostr $poolNet] = "auto") do={
+  :local found false
+  :local tpl [/ip ipsec policy find where group="ikev2-group" template=yes]
+  :local pl [/ip pool find where name="ikev2-pool"]
+  :if ([:len $tpl] > 0 && [:len $pl] > 0) do={
+    :local c [/ip ipsec policy get [:pick $tpl 0] dst-address]
+    :local rr [/ip pool get [:pick $pl 0] ranges]
+    :if ([:typeof $rr] = "array") do={ :set rr ($rr->0) }
+    :local why [$conflict net=$c]
+    :if ([:len $why] = 0) do={
+      :set poolNet $c
+      :set poolRange [:tostr $rr]
+      :set found true
+      $say "keeping the client network of the earlier install"
+    } else={
+      $say ("the earlier client network " . [:tostr $c] . " now overlaps " . $why . ", picking a new one")
+    }
+  }
+  :for i from=66 to=99 do={
+    :if (!$found) do={
+      :local c [[:parse (":return 10." . $i . ".0.0/22")]]
+      :local why [$conflict net=$c]
+      :if ([:len $why] = 0) do={
+        :set poolNet $c
+        :set poolRange ("10." . $i . ".0.10-10." . $i . ".3.250")
+        :set found true
+      } else={
+        $say ("10." . $i . ".0.0/22 is in use (" . $why . "), trying the next one")
+      }
+    }
+  }
+  :if (!$found) do={ :error "No free /22 from 10.66.0.0 to 10.99.0.0. Set poolNet and poolRange by hand." }
+} else={
+  :if ([:typeof $poolNet] = "str") do={ :do { :set poolNet [[:parse (":return " . $poolNet)]] } on-error={} }
+  :if ([:typeof $poolNet] != "ip-prefix") do={ :error ("poolNet is not a network like 10.67.0.0/22: " . [:tostr $poolNet]) }
+  :if ([:len $poolRange] = 0) do={ :error "Set poolRange together with poolNet" }
+  :local why [$conflict net=$poolNet]
+  :if ([:len $why] > 0) do={ :error ("Pool " . [:tostr $poolNet] . " overlaps " . $why . ". Choose another poolNet, or leave it on auto.") }
+}
+$say ("client network " . [:tostr $poolNet] . ", pool " . $poolRange)
+
 :if ($onRouter) do={
   $say ($domain . " -> " . $resolved . " (on this router)")
 } else={

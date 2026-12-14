@@ -97,7 +97,8 @@ try {
 
     Write-Host "Running $remote (the certificate step can take up to 3 minutes) ..." -ForegroundColor Cyan
     # No double quotes inside: Windows PowerShell 5.1 strips them when calling ssh.
-    & ssh @sshArgs -p $Port $target "/import file-name=$remote verbose=no; /file remove $remote"
+    # :onerror so the file is removed from the router even when the script stops.
+    & ssh @sshArgs -p $Port $target ":onerror e in={ /import file-name=$remote verbose=no } do={ :put (`"STOPPED: `" . `$e) }; /file remove $remote"
     if ($LASTEXITCODE -ne 0) { throw "ssh failed ($LASTEXITCODE)" }
 }
 finally {
