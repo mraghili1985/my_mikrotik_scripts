@@ -1,0 +1,108 @@
+# راه‌اندازی خودکار سرور IKEv2 روی میکروتیک (EAP-RADIUS)
+
+نسخه‌ی استانداردشده‌ی داکیومنت قبلی. همه‌چیز در یک اسکریپت است: ساعت و NTP، گواهی Let's Encrypt، IPsec، فایروال و RADIUS.
+
+## فایل‌ها
+
+| فایل | کار |
+|---|---|
+| `ikev2-install.rsc` | اسکریپت نصب روی روتر (RouterOS v7). اجرای دوباره‌اش بی‌خطر است |
+| `ikev2-uninstall.rsc` | حذف هر چیزی که نصب ساخته (گواهی‌ها می‌مانند) |
+| `deploy.ps1` | نصب از ویندوز با SSH، بدون نیاز به `python -m http.server` |
+| `client-windows.ps1` | ساخت کانکشن VPN روی کلاینت ویندوز |
+
+## پیش‌نیازها (چک‌لیست قبل از نصب)
+
+1. RouterOS نسخه‌ی ۷، ترجیحاً آخرین stable (دستور `add-acme` در نسخه‌های قدیمی نیست).
+2. یک دامنه (مثلاً `vpn1.example.com`) که رکورد A آن به IP همین روتر اشاره کند.
+3. پورت TCP 80 از اینترنت به روتر باز باشد و سرویس `www` روی پورت 80 باشد (برای Let's Encrypt).
+4. سرویس `ssh` روشن باشد (فقط برای `deploy.ps1`).
+5. پنل RADIUS (User Manager یا پنل خودتان) آماده باشد و آدرس و secret آن را داشته باشید.
+6. رنج `10.66.0.0/22` در شبکه‌ی روتر استفاده نشده باشد (اسکریپت این را چک می‌کند).
+
+## روش ۱: نصب از ویندوز (پیشنهادی)
+
+```powershell
+.\deploy.ps1 -Router 1.2.3.4 -Domain vpn1.example.com -RadiusAddr 5.6.7.8 -RadiusSecret "SECRET"
+```
+
+پارامترهای اختیاری: `-User` (پیش‌فرض admin)، `-Port`، `-KeyFile`، `-PoolNet 10.77.0.0/22 -PoolRange 10.77.0.10-10.77.3.250`، `-Dns "8.8.8.8,1.1.1.1"`، `-Force`.
+
+حذف:
+
+```powershell
+.\deploy.ps1 -Router 1.2.3.4 -Uninstall
+```
+
+## روش ۲: نصب دستی روی روتر
+
+1. بالای `ikev2-install.rsc` بخش `SETTINGS` را ویرایش کنید (حداقل `domain`، و اگر لازم است `radiusAddr` و `radiusSecret`).
+2. فایل را با Winbox (Files) یا scp روی روتر بگذارید.
+3. در ترمینال روتر:
+   ```
+   /import file-name=ikev2-install.rsc verbose=no
+   ```
+
+## اسکریپت دقیقاً چه کار می‌کند
+
+| مرحله | توضیح |
+|---|---|
+| بررسی اولیه | نسخه‌ی v7، تنظیم‌شدن دامنه، resolve شدن دامنه، تداخل نداشتن pool با آدرس‌های روتر |
+| محافظ | اگر روتر identity دیگری در IPsec دارد **کاری نمی‌کند**، مگر `force=true` |
+| ساعت و NTP | `Asia/Tehran` و سرورهای `ir.pool.ntp.org`، `0.asia.pool.ntp.org`، `time.day.ir` |
+| پاک‌سازی | آبجکت‌های نصب قبلی (`ikev2-*` و کامنت‌های `ikev2`) حذف و از نو ساخته می‌شوند |
+| گواهی | `add-acme` برای دامنه، صبر تا حداکثر ۱۸۰ ثانیه تا `next update`؛ اگر گواهی معتبر هست دوباره نمی‌گیرد |
+| تمدید | اگر `www` محدود است، scheduler ساعتی `ikev2-acme-www` آن را فقط در زمان تمدید باز می‌کند |
+| زنجیره | دانلود و import سه گواهی `yr1`، `yr2`، `rootyr` |
+| IPsec | pool، mode-config، proposal، policy group و template، profile، peer، identity (مثل داکیومنت) |
+| فایروال | باز کردن UDP 500/4500 و ESP، اجازه‌ی forward ترافیک IPsec، NAT، MSS؛ و انتقال خودکار همه‌ی این رول‌ها **بالای** رول‌های drop و fasttrack |
+| RADIUS | اضافه کردن سرور (اگر داده شده) و اضافه کردن `ipsec` به service همه‌ی رکوردهای `/radius` |
+
+مقادیر ثابت (برای همه‌ی روترها یکسان):
+
+| مورد | مقدار |
+|---|---|
+| Proposal | `sha256,sha1` / `aes-256-cbc,aes-128-cbc` / PFS none |
+| Profile | `sha256` / `aes-256,aes-128` / `modp2048,ecp256,modp1024` / NAT-T |
+| Identity | `eap-radius`، `my-id=auto`، `remote-id=ignore`، `generate-policy=port-strict` (با `my-id=fqdn` ویندوز وصل نمی‌شود) |
+| MSS | 1360 |
+| DNS کلاینت | `8.8.8.8,1.1.1.1` |
+
+`sha1` و `modp1024` فقط برای تنظیمات پیش‌فرض ویندوز هستند. اگر همه‌ی کلاینت‌های ویندوز با `client-windows.ps1` ساخته شوند، می‌شود آن‌ها را حذف کرد.
+
+## بعد از نصب
+
+1. روتر را به‌عنوان NAS در پنل اضافه کنید (IP روتر + همان secret).
+2. در پنل، سرویس کاربر باید `ipsec` را شامل شود.
+3. کلاینت‌ها را تست کنید:
+
+| کلاینت | تنظیم |
+|---|---|
+| ویندوز | `.\client-windows.ps1 -Server vpn1.example.com` بعد Connect و نام کاربری/رمز |
+| iOS | Settings > VPN > Add > IKEv2؛ Server و Remote ID هر دو = دامنه؛ Local ID خالی؛ User Authentication = Username |
+| اندروید (strongSwan) | IKEv2 EAP (Username/Password)؛ Server = دامنه؛ CA خودکار |
+| اندروید (داخلی، ۱۱+) | IKEv2/IPSec MSCHAPv2؛ Server identifier = دامنه |
+
+## عیب‌یابی
+
+```
+/log print where topics~"ipsec"
+/ip ipsec active-peers print
+/certificate print detail where name=ikev2-server
+/radius monitor 0
+```
+
+- گواهی صادر نمی‌شود: DNS دامنه و باز بودن TCP 80 از بیرون را چک کنید، بعد نصب را دوباره اجرا کنید.
+- وصل می‌شود ولی اینترنت ندارد: رول NAT با کامنت `ikev2` و رول‌های forward را در `/ip firewall` ببینید.
+- خطای احراز هویت: لاگ RADIUS در پنل و `service` رکورد `/radius`.
+
+## نکات امنیتی
+
+- رول `ikev2-acme` پورت 80 را در فایروال باز نگه می‌دارد، چون تمدید خودکار گواهی به آن نیاز دارد.
+- اگر سرویس `www` به چند IP محدود باشد (`available-from`):
+  - موقع نصب، محدودیت فقط تا صدور گواهی برداشته می‌شود و بعد برمی‌گردد.
+  - اسکریپت `ikev2-acme-www` با scheduler ساعتی نصب می‌شود. از روز تمدید (تاریخ `next update at` در `acme-status`) محدودیت را برمی‌دارد و بعد از تمدید موفق دوباره می‌گذارد. محدودیت قبلی در comment همان اسکریپت ذخیره است.
+  - اگر محدودیت `www` را بعداً دستی عوض کردید، نصب را دوباره اجرا کنید تا مقدار ذخیره‌شده به‌روز شود.
+- اگر `www` محدود نیست، WebFig روی پورت 80 به اینترنت باز است؛ رمز ادمین قوی بگذارید.
+- کاربران VPN به شبکه‌ی داخلی روتر هم دسترسی دارند (رول‌های forward). اگر نباید داشته باشند، باید رول drop جدا اضافه شود.
+- آدرس‌های زنجیره‌ی Let's Encrypt (`chainUrls`) ممکن است عوض شوند؛ در آن صورت فقط همان تنظیم را به‌روز کنید.
