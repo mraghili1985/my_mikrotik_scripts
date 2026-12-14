@@ -8,6 +8,7 @@
 |---|---|
 | `ikev2-install.rsc` | اسکریپت نصب روی روتر (RouterOS v7). اجرای دوباره‌اش بی‌خطر است |
 | `ikev2-uninstall.rsc` | حذف هر چیزی که نصب ساخته (گواهی‌ها می‌مانند) |
+| `ikev2-warp.rsc` | اختیاری: خروج اینترنت کاربران IKEv2 از Cloudflare WARP |
 | `deploy.ps1` | نصب از ویندوز با SSH، بدون نیاز به `python -m http.server` |
 | `client-windows.ps1` | ساخت کانکشن VPN روی کلاینت ویندوز |
 
@@ -109,6 +110,38 @@
 | iOS | Settings > VPN > Add > IKEv2؛ Server و Remote ID هر دو = دامنه؛ Local ID خالی؛ User Authentication = Username |
 | اندروید (strongSwan) | IKEv2 EAP (Username/Password)؛ Server = دامنه؛ CA خودکار |
 | اندروید (داخلی، ۱۱+) | IKEv2/IPSec MSCHAPv2؛ Server identifier = دامنه |
+
+## خروجی از WARP (اختیاری)
+
+بعد از نصب IKEv2، این اسکریپت ترافیک اینترنت کاربران را از Cloudflare WARP خارج می‌کند (RouterOS 7.13 به بالا):
+
+```
+/tool fetch url="https://raw.githubusercontent.com/mraghili1985/my_mikrotik_scripts/main/ikev2-warp.rsc" dst-path=ikev2-warp.rsc
+/import file-name=ikev2-warp.rsc verbose=no
+/file remove ikev2-warp.rsc
+```
+
+| مورد | توضیح |
+|---|---|
+| حساب | یک حساب رایگان WARP خودکار ثبت می‌شود (اینترفیس WireGuard به اسم `wg-warp`) |
+| مسیر | فقط ترافیک شبکه‌ی کلاینت‌ها (از policy template آی‌پی‌سک خوانده می‌شود) از routing table `ikev2-warp` خارج می‌شود؛ خود روتر، شبکه‌های خصوصی و تونل‌های دیگر عوض نمی‌شوند |
+| MTU | MTU وارپ 1280 است؛ MSS خودکار با آن تنظیم می‌شود |
+| قطعی | netwatch هر ۱۰ ثانیه `1.0.0.1` را از داخل WARP پینگ می‌کند؛ اگر جواب ندهد کاربران مستقیم خارج می‌شوند و بعد از وصل شدن دوباره از WARP |
+| اجرای دوباره | بی‌خطر است؛ ثبت WARP (کلید `wg-warp`) نگه داشته می‌شود |
+
+بررسی: کاربر وصل‌شده آدرس `https://www.cloudflare.com/cdn-cgi/trace` را باز کند؛ باید `warp=on` ببیند.
+
+حذف:
+
+```
+:global ikev2WarpRemove true
+/import file-name=ikev2-warp.rsc verbose=no
+```
+
+نکته‌ها:
+- روتر باید به `api.cloudflareclient.com` (ثبت) و `162.159.192.x` روی UDP 2408 دسترسی داشته باشد؛ از داخل ایران معمولاً بسته است.
+- ثبت از API غیررسمی کلادفلر استفاده می‌کند و ممکن است روزی تغییر کند.
+- آدرس `1.0.0.1` برای خود روتر همیشه از WARP می‌رود (برای چک کردن).
 
 ## عیب‌یابی
 
