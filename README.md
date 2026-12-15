@@ -138,13 +138,47 @@ Pool 10.66.0.0/22 overlaps NAT rule for 10.66.0.0/16. Choose another poolNet, or
 
 | مورد | توضیح |
 |---|---|
-| حساب | یک حساب رایگان WARP خودکار ثبت می‌شود (اینترفیس WireGuard به اسم `wg-warp`) |
+| حساب | یک حساب رایگان WARP خودکار ثبت می‌شود (اینترفیس WireGuard به اسم `wg-warp`)، با آدرس IPv4 و IPv6 حساب. یا پروفایل wgcf خودتان (پایین) |
+| endpoint | `engage.cloudflareclient.com:2408` (روتر خودش resolve می‌کند) |
 | مسیر | فقط ترافیک شبکه‌ی کلاینت‌ها (از policy template آی‌پی‌سک خوانده می‌شود) از routing table `ikev2-warp` خارج می‌شود؛ خود روتر، شبکه‌های خصوصی و تونل‌های دیگر عوض نمی‌شوند |
 | MTU | MTU وارپ 1280 است؛ MSS خودکار با آن تنظیم می‌شود |
 | قطعی | netwatch هر ۱۰ ثانیه `1.0.0.1` را از داخل WARP پینگ می‌کند؛ اگر جواب ندهد کاربران مستقیم خارج می‌شوند و بعد از وصل شدن دوباره از WARP |
 | اجرای دوباره | بی‌خطر است؛ ثبت WARP (کلید `wg-warp`) نگه داشته می‌شود |
 
 بررسی: کاربر وصل‌شده آدرس `https://www.cloudflare.com/cdn-cgi/trace` را باز کند؛ باید `warp=on` ببیند.
+
+حساب جدید (وقتی حساب قبلی دیگر جواب نمی‌دهد و handshake قدیمی می‌ماند):
+
+```
+:global ikev2WarpRenew true
+/import file-name=ikev2-warp.rsc verbose=no
+```
+
+### استفاده از پروفایل wgcf
+
+اگر روتر به API کلادفلر دسترسی ندارد یا می‌خواهید حساب را روی کامپیوتر بسازید، با [wgcf](https://github.com/ViRb3/wgcf/releases/latest) بسازید:
+
+```
+wgcf register
+wgcf generate
+```
+
+بعد مقادیر فایل `wgcf-profile.conf` را بدهید:
+
+```
+:global ikev2WarpKey "PrivateKey از بخش [Interface]"
+:global ikev2WarpAddr6 "آدرس IPv6 از خط Address، مثل 2606:4700:110:xxxx:...:xxxx"
+/import file-name=ikev2-warp.rsc verbose=no
+```
+
+| متغیر | لازم؟ | پیش‌فرض |
+|---|---|---|
+| `ikev2WarpKey` | بله | — |
+| `ikev2WarpAddr6` | نه | بدون IPv6 |
+| `ikev2WarpAddr4` | نه | `172.16.0.2` |
+| `ikev2WarpPeerKey` | نه | `bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=` (PublicKey کلادفلر) |
+
+`/32` و `/128` آخر آدرس‌ها اشکالی ندارد. اسکریپت کلید را بررسی می‌کند (۴۴ کاراکتر) و بعد از اجرا همه‌ی متغیرها را پاک می‌کند تا کلید در متغیر global نماند. یک پروفایل را هم‌زمان روی دو دستگاه استفاده نکنید.
 
 حذف:
 
@@ -154,7 +188,7 @@ Pool 10.66.0.0/22 overlaps NAT rule for 10.66.0.0/16. Choose another poolNet, or
 ```
 
 نکته‌ها:
-- روتر باید به `api.cloudflareclient.com` (ثبت) و `162.159.192.x` روی UDP 2408 دسترسی داشته باشد؛ از داخل ایران معمولاً بسته است.
+- روتر باید به `api.cloudflareclient.com` (ثبت، با wgcf لازم نیست) و `engage.cloudflareclient.com` روی UDP 2408 دسترسی داشته باشد؛ از داخل ایران معمولاً بسته است.
 - ثبت از API غیررسمی کلادفلر استفاده می‌کند و ممکن است روزی تغییر کند.
 - آدرس `1.0.0.1` برای خود روتر همیشه از WARP می‌رود (برای چک کردن).
 
