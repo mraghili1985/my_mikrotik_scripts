@@ -7,8 +7,9 @@
 #
 #  Safe to re-run: it first removes the objects it created before
 #  (names ikev2-*, firewall comments starting with "ikev2").
-#  It refuses to run on a router that already has another IPsec
-#  identity (another VPN server), unless you set force to true.
+#  It refuses to run when another IKEv2 server (any-address peer) is
+#  already on the router, unless force is true: then it disables that
+#  identity. Site-to-site and IKEv1/L2TP setups are left alone.
 # =====================================================================
 {
 # ------------------------- SETTINGS ----------------------------------
@@ -43,7 +44,7 @@
 :local acmeTimeout 180
 # Let's Encrypt chain sent to clients with the server certificate.
 :local chainUrls {"yr1"="https://letsencrypt.org/certs/gen-y/int-yr1.pem";"yr2"="https://letsencrypt.org/certs/gen-y/int-yr2.pem";"rootyr"="https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem";"isrgx1"="https://letsencrypt.org/certs/isrgrootx1.pem"}
-# Run even if other IPsec identities exist on this router.
+# Disable another IKEv2 server's identity instead of stopping.
 :local force false
 # ---------------------------------------------------------------------
 
@@ -80,8 +81,28 @@ $say "checking prerequisites"
 :if ([:pick $ver 0 1] != "7") do={ :error ("RouterOS v7 is required, this router runs " . $ver) }
 :if ($domain = "vpn.example.com" || [:len $domain] = 0) do={ :error "Set the domain setting at the top of the script first" }
 
-:local foreign [/ip ipsec identity find where peer!="ikev2-peer" dynamic=no]
-:if ([:len $foreign] > 0 && !$force) do={ :error "This router already has other IPsec identities. Not touching it. Set force to true if you are sure." }
+# Other IPsec setups are left alone. Only another IKEv2 server that
+# answers any address (like ours) clashes: the router could pick its
+# identity instead of ours. Site-to-site peers and IKEv1/L2TP are fine.
+:local clash [:toarray ""]
+:foreach i in=[/ip ipsec identity find where peer!="ikev2-peer" dynamic=no disabled=no] do={
+  :local pn [:tostr [/ip ipsec identity get $i peer]]
+  :local p [/ip ipsec peer find where name=$pn disabled=no]
+  :if ([:len $p] > 0) do={
+    :local em [:tostr [/ip ipsec peer get [:pick $p 0] exchange-mode]]
+    :local ad [:tostr [/ip ipsec peer get [:pick $p 0] address]]
+    :if ($em = "ike2" && ($ad = "" || $ad = "0.0.0.0/0" || $ad = "::/0")) do={
+      :set clash ($clash, $i)
+    } else={
+      $say ("leaving IPsec peer " . $pn . " alone (" . $em . ", " . $ad . ")")
+    }
+  }
+}
+:if ([:len $clash] > 0) do={
+  :local names ""
+  :foreach i in=$clash do={ :set names ($names . " " . [:tostr [/ip ipsec identity get $i peer]]) }
+  :if (!$force) do={ :error ("Another IKEv2 server is already on this router (peer" . $names . "). Remove or disable it, or set force to true to disable it automatically.") }
+}
 
 :local resolved ""
 :do { :set resolved [:resolve $domain] } on-error={ :error ("DNS: cannot resolve " . $domain) }
@@ -200,6 +221,10 @@ $say ("client network " . [:tostr $poolNet] . ", pool " . $poolRange)
 # ===== 3. Remove a previous install =====
 $say "removing objects from a previous install (if any)"
 /ip ipsec identity remove [find peer="ikev2-peer"]
+:foreach i in=$clash do={
+  /ip ipsec identity set $i disabled=yes
+  $say ("disabled the other IKEv2 identity (peer " . [:tostr [/ip ipsec identity get $i peer]] . "), enable it again to undo")
+}
 /ip ipsec policy remove [find group="ikev2-group" template=yes]
 /ip ipsec peer remove [find name="ikev2-peer"]
 /ip ipsec profile remove [find name="ikev2-profile"]
