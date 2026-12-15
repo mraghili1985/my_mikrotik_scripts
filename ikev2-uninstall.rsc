@@ -22,7 +22,10 @@
 # Renewal helper: put the www limit back before removing it
 :do {
   :local acl [/system script get [find name="ikev2-acme-www"] comment]
-  :if ([:len $acl] > 0) do={ /ip service set [find name="www"] available-from=$acl }
+  :local prop "available-from"
+  :do { :local x [/ip service get [find name="www"] available-from] } on-error={ :set prop "address" }
+  # built with :parse so an older RouterOS (property "address") can load this file
+  :if ([:len $acl] > 0) do={ [[:parse ("/ip service set [find name=\"www\"] " . $prop . "=" . $acl)]] }
 } on-error={}
 /system scheduler remove [find name="ikev2-acme-www"]
 /system script remove [find name="ikev2-acme-www"]

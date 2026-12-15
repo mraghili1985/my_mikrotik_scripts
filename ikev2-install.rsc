@@ -259,10 +259,21 @@ $say "removing objects from a previous install (if any)"
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=80 comment="ikev2-acme"
 :if ([:len $firstFilter] > 0) do={ /ip firewall filter move [find comment="ikev2-acme"] destination=$firstFilter }
 
-# Current www address limit (available-from) as "a,b". If the renewal
-# helper opened www, take the limit it saved.
+# The www address limit is "available-from" on RouterOS 7.24+ and
+# "address" before. Commands that set it are built with :parse, so an
+# older RouterOS does not reject the whole script when loading it.
+:local wwwProp "available-from"
+:do { :local x [/ip service get [find name="www"] available-from] } on-error={ :set wwwProp "address" }
+:local wwwSet do={
+  :local v "\"\""
+  :if ([:len $acl] > 0) do={ :set v $acl }
+  [[:parse ("/ip service set [find name=\"www\"] " . $prop . "=" . $v)]]
+}
+
+# Current www address limit as "a,b". If the renewal helper opened www,
+# take the limit it saved.
 :local wwwAcl ""
-:do { :foreach a in=[/ip service get [find name="www"] available-from] do={ :if ([:len $wwwAcl] > 0) do={ :set wwwAcl ($wwwAcl . ",") }; :set wwwAcl ($wwwAcl . $a) } } on-error={}
+:do { :foreach a in=[/ip service get [find name="www"] $wwwProp] do={ :if ([:len $wwwAcl] > 0) do={ :set wwwAcl ($wwwAcl . ",") }; :set wwwAcl ($wwwAcl . $a) } } on-error={}
 :if ([:len $wwwAcl] = 0) do={ :do { :set wwwAcl [/system script get [find name="ikev2-acme-www"] comment] } on-error={} }
 
 :if ($needCert) do={
@@ -270,7 +281,7 @@ $say "removing objects from a previous install (if any)"
   /ip service set [find name="www"] disabled=no
   :if ([:len $wwwAcl] > 0) do={
     $say ("lifting the www limit (" . $wwwAcl . ") while the certificate is issued")
-    /ip service set [find name="www"] available-from=""
+    $wwwSet prop=$wwwProp acl=""
   }
   $say ("requesting certificate for " . $domain)
   :local done false
@@ -287,7 +298,7 @@ $say "removing objects from a previous install (if any)"
       :if ([:typeof [:find $st "fail"]] = "num" || [:typeof [:find $st "error"]] = "num") do={ :set waited $acmeTimeout }
     }
   } on-error={}
-  :if ([:len $wwwAcl] > 0) do={ /ip service set [find name="www"] available-from=$wwwAcl }
+  :if ([:len $wwwAcl] > 0) do={ $wwwSet prop=$wwwProp acl=$wwwAcl }
   :if (!$done) do={ :error ("Certificate not ready: " . $st . ". Check DNS and TCP 80, then run again.") }
   $say ("certificate ready: " . $st)
 }
@@ -298,7 +309,7 @@ $say "removing objects from a previous install (if any)"
 /system scheduler remove [find name="ikev2-acme-www"]
 /system script remove [find name="ikev2-acme-www"]
 :if ([:len $wwwAcl] > 0 && $keepPort80) do={
-  /system script add name=ikev2-acme-www comment=$wwwAcl policy=read,write,policy,test source=":local acl [/system script get [find name=\"ikev2-acme-www\"] comment]; :local st \"\"; :do { :set st [/certificate get [find name=\"ikev2-server\"] acme-status] } on-error={}; :local open true; :local p [:find \$st \"next update at \"]; :if ([:typeof \$p] = \"num\") do={ :local d [:pick \$st (\$p + 15) (\$p + 25)]; :local t [/system clock get date]; :if ([:tonum ([:pick \$t 0 4] . [:pick \$t 5 7] . [:pick \$t 8 10])] < [:tonum ([:pick \$d 0 4] . [:pick \$d 5 7] . [:pick \$d 8 10])]) do={ :set open false } }; :local cur [/ip service get [find name=\"www\"] available-from]; :if (\$open) do={ :if ([:len \$cur] > 0) do={ /ip service set [find name=\"www\"] available-from=\"\"; :log warning (\"ikev2: www opened for certificate renewal: \" . \$st) } } else={ :if ([:len \$cur] = 0) do={ /ip service set [find name=\"www\"] available-from=\$acl; :log info \"ikev2: www limit restored\" } }"
+  /system script add name=ikev2-acme-www comment=$wwwAcl policy=read,write,policy,test source=(":local acl [/system script get [find name=\"ikev2-acme-www\"] comment]; :local st \"\"; :do { :set st [/certificate get [find name=\"ikev2-server\"] acme-status] } on-error={}; :local open true; :local p [:find \$st \"next update at \"]; :if ([:typeof \$p] = \"num\") do={ :local d [:pick \$st (\$p + 15) (\$p + 25)]; :local t [/system clock get date]; :if ([:tonum ([:pick \$t 0 4] . [:pick \$t 5 7] . [:pick \$t 8 10])] < [:tonum ([:pick \$d 0 4] . [:pick \$d 5 7] . [:pick \$d 8 10])]) do={ :set open false } }; :local cur [/ip service get [find name=\"www\"] " . $wwwProp . "]; :if (\$open) do={ :if ([:len \$cur] > 0) do={ /ip service set [find name=\"www\"] " . $wwwProp . "=\"\"; :log warning (\"ikev2: www opened for certificate renewal: \" . \$st) } } else={ :if ([:len \$cur] = 0) do={ /ip service set [find name=\"www\"] " . $wwwProp . "=\$acl; :log info \"ikev2: www limit restored\" } }")
   /system scheduler add name=ikev2-acme-www interval=1h on-event=ikev2-acme-www policy=read,write,policy,test comment="ikev2 certificate renewal"
   $say ("renewal helper installed (www limit " . $wwwAcl . ")")
 }
