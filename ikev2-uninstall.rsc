@@ -27,6 +27,17 @@
   # built with :parse so an older RouterOS (property "address") can load this file
   :if ([:len $acl] > 0) do={ [[:parse ("/ip service set [find name=\"www\"] " . $prop . "=" . $acl)]] }
 } on-error={}
+:do {
+  :local c [/system script get [find name="ikev2-acme-nat"] comment]
+  :local s [:find $c ";"]
+  :local state [:pick $c ($s + 1) [:len $c]]
+  :if ($state != "no" && $state != "skip") do={
+    :foreach i in=[:toarray [:pick $c 0 $s]] do={ :do { /ip firewall nat enable [:toid $i] } on-error={} }
+    :put "ikev2: port 80 forwarding back on"
+  }
+} on-error={}
+/system scheduler remove [find name="ikev2-acme-nat"]
+/system script remove [find name="ikev2-acme-nat"]
 /system scheduler remove [find name="ikev2-acme-www"]
 /system script remove [find name="ikev2-acme-www"]
 

@@ -276,12 +276,36 @@ $say "removing objects from a previous install (if any)"
 :do { :foreach a in=[/ip service get [find name="www"] $wwwProp] do={ :if ([:len $wwwAcl] > 0) do={ :set wwwAcl ($wwwAcl . ",") }; :set wwwAcl ($wwwAcl . $a) } } on-error={}
 :if ([:len $wwwAcl] = 0) do={ :do { :set wwwAcl [/system script get [find name="ikev2-acme-www"] comment] } on-error={} }
 
+# Port 80 forwarded somewhere else (for example a container that gets its own
+# Let's Encrypt certificate): dst-nat wins over the router's www, so those
+# rules are paused while this certificate is issued or renewed. The renewal
+# helper keeps their ids and its state in its comment: "ids;no", "ids;<date
+# it paused them>" or "ids;skip" (gave up after 2 days, rules back on).
+:local natIds ""
+:local natState "no"
+:do {
+  :local c [/system script get [find name="ikev2-acme-nat"] comment]
+  :local s [:find $c ";"]
+  :set natIds [:pick $c 0 $s]
+  :set natState [:pick $c ($s + 1) [:len $c]]
+} on-error={}
+:if ([:len $natIds] = 0) do={
+  :foreach r in=[/ip firewall nat find where chain="dstnat" protocol="tcp" dst-port="80" !disabled !dynamic] do={
+    :if ([:len $natIds] > 0) do={ :set natIds ($natIds . ",") }
+    :set natIds ($natIds . $r)
+  }
+}
+
 :if ($needCert) do={
   :if ([/ip service get [find name="www"] port] != 80) do={ :error "Service www must be on port 80 for Let's Encrypt" }
   /ip service set [find name="www"] disabled=no
   :if ([:len $wwwAcl] > 0) do={
     $say ("lifting the www limit (" . $wwwAcl . ") while the certificate is issued")
     $wwwSet prop=$wwwProp acl=""
+  }
+  :if ([:len $natIds] > 0) do={
+    $say ("pausing the port 80 forwarding (" . $natIds . ") while the certificate is issued")
+    :foreach i in=[:toarray $natIds] do={ :do { /ip firewall nat disable [:toid $i] } on-error={} }
   }
   $say ("requesting certificate for " . $domain)
   :local done false
@@ -299,6 +323,11 @@ $say "removing objects from a previous install (if any)"
     }
   } on-error={}
   :if ([:len $wwwAcl] > 0) do={ $wwwSet prop=$wwwProp acl=$wwwAcl }
+  :if ([:len $natIds] > 0) do={
+    :foreach i in=[:toarray $natIds] do={ :do { /ip firewall nat enable [:toid $i] } on-error={} }
+    :set natState "no"
+    $say "port 80 forwarding back on"
+  }
   :if (!$done) do={ :error ("Certificate not ready: " . $st . ". Check DNS and TCP 80, then run again.") }
   $say ("certificate ready: " . $st)
 }
@@ -312,6 +341,17 @@ $say "removing objects from a previous install (if any)"
   /system script add name=ikev2-acme-www comment=$wwwAcl policy=read,write,policy,test source=(":local acl [/system script get [find name=\"ikev2-acme-www\"] comment]; :local st \"\"; :do { :set st [/certificate get [find name=\"ikev2-server\"] acme-status] } on-error={}; :local open true; :local p [:find \$st \"next update at \"]; :if ([:typeof \$p] = \"num\") do={ :local d [:pick \$st (\$p + 15) (\$p + 25)]; :local t [/system clock get date]; :if ([:tonum ([:pick \$t 0 4] . [:pick \$t 5 7] . [:pick \$t 8 10])] < [:tonum ([:pick \$d 0 4] . [:pick \$d 5 7] . [:pick \$d 8 10])]) do={ :set open false } }; :local cur [/ip service get [find name=\"www\"] " . $wwwProp . "]; :if (\$open) do={ :if ([:len \$cur] > 0) do={ /ip service set [find name=\"www\"] " . $wwwProp . "=\"\"; :log warning (\"ikev2: www opened for certificate renewal: \" . \$st) } } else={ :if ([:len \$cur] = 0) do={ /ip service set [find name=\"www\"] " . $wwwProp . "=\$acl; :log info \"ikev2: www limit restored\" } }")
   /system scheduler add name=ikev2-acme-www interval=1h on-event=ikev2-acme-www policy=read,write,policy,test comment="ikev2 certificate renewal"
   $say ("renewal helper installed (www limit " . $wwwAcl . ")")
+}
+
+# Renewal helper for forwarded port 80: from the renewal day until the
+# certificate is renewed the forwarding is paused; after 2 days without a
+# renewal it is put back and left alone until the certificate renews.
+/system scheduler remove [find name="ikev2-acme-nat"]
+/system script remove [find name="ikev2-acme-nat"]
+:if ([:len $natIds] > 0 && $keepPort80) do={
+  /system script add name=ikev2-acme-nat comment=($natIds . ";" . $natState) policy=read,write,policy,test source=":local me [/system script find name=\"ikev2-acme-nat\"]; :local c [/system script get \$me comment]; :local s [:find \$c \";\"]; :local ids [:toarray [:pick \$c 0 \$s]]; :local state [:pick \$c (\$s + 1) [:len \$c]]; :local t [/system clock get date]; :local today [:tonum ([:pick \$t 0 4] . [:pick \$t 5 7] . [:pick \$t 8 10])]; :local st \"\"; :do { :set st [/certificate get [find name=\"ikev2-server\"] acme-status] } on-error={}; :local open true; :local p [:find \$st \"next update at \"]; :if ([:typeof \$p] = \"num\") do={ :local d [:pick \$st (\$p + 15) (\$p + 25)]; :if (\$today < [:tonum ([:pick \$d 0 4] . [:pick \$d 5 7] . [:pick \$d 8 10])]) do={ :set open false } }; :if (\$open && \$state = \"no\") do={ :foreach i in=\$ids do={ :do { /ip firewall nat disable [:toid \$i] } on-error={} }; /system script set \$me comment=([:pick \$c 0 \$s] . \";\" . \$today); :log warning (\"ikev2: port 80 forwarding paused for certificate renewal: \" . \$st) } else={ :if (\$open && \$state != \"skip\" && (\$today - [:tonum \$state]) >= 2) do={ :foreach i in=\$ids do={ :do { /ip firewall nat enable [:toid \$i] } on-error={} }; /system script set \$me comment=([:pick \$c 0 \$s] . \";skip\"); :log error (\"ikev2: certificate not renewed in 2 days, port 80 forwarding back on: \" . \$st) } }; :if (!\$open && \$state != \"no\") do={ :if (\$state != \"skip\") do={ :foreach i in=\$ids do={ :do { /ip firewall nat enable [:toid \$i] } on-error={} } }; /system script set \$me comment=([:pick \$c 0 \$s] . \";no\"); :log info \"ikev2: port 80 forwarding back on\" }"
+  /system scheduler add name=ikev2-acme-nat interval=1h on-event=ikev2-acme-nat policy=read,write,policy,test comment="ikev2 certificate renewal"
+  $say ("renewal helper installed (port 80 forwarding " . $natIds . ")")
 }
 
 $say "importing Let's Encrypt chain"
