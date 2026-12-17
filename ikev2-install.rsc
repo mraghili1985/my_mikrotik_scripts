@@ -131,7 +131,8 @@ $say "checking prerequisites"
   :foreach n in=[/ip firewall nat find] do={
     :local s [:tostr [/ip firewall nat get $n src-address]]
     :local cm [:tostr [/ip firewall nat get $n comment]]
-    :if ([:pick $cm 0 5] != "ikev2" && [:len $s] > 0 && [:pick $s 0 1] != "!" && [:typeof [:find $s "/"]] = "num") do={
+    # a catch-all rule (10.0.0.0/8, 172.16.0.0/12) only NATs the new pool too: not a conflict
+    :if ([:pick $cm 0 5] != "ikev2" && [:len $s] > 0 && [:pick $s 0 1] != "!" && [:typeof [:find $s "/"]] = "num" && [:tonum [:pick $s ([:find $s "/"] + 1) [:len $s]]] >= 16) do={
       :local sp [[:parse (":return " . $s)]]
       :if (([:toip [:pick $s 0 [:find $s "/"]]] in $net) || ($netIp in $sp)) do={ :return ("NAT rule for " . $s) }
     }
